@@ -1,0 +1,46 @@
+import cookieParser from 'cookie-parser';
+import express from 'express';
+import { allowedOriginsFromEnv, apiGate } from './middleware/api-gate.js';
+import { errorHandler, notFound } from './middleware/errors.js';
+import { authRouter } from './routes/auth.js';
+import { cronRouter } from './routes/cron.js';
+import { eventsRouter } from './routes/events.js';
+import { geminiRouter } from './routes/gemini.js';
+import { orgRouter } from './routes/org.js';
+import { submissionsRouter } from './routes/submissions.js';
+import { usersRouter } from './routes/users.js';
+
+export function createApp() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.disable('etag');
+
+  app.use((_req, res, next) => {
+    // Responses are per-user, so they must never land in a shared or browser cache.
+    res.set('Cache-Control', 'no-store');
+    // The frontend's security headers do not reach proxied responses. This server only sends JSON.
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('X-Frame-Options', 'DENY');
+    res.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    next();
+  });
+
+  app.get('/health', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+
+  app.use(cookieParser());
+  app.use('/api', apiGate(allowedOriginsFromEnv()));
+
+  app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1/users', usersRouter);
+  app.use('/api/v1', orgRouter);
+  app.use('/api/events', eventsRouter);
+  app.use('/api/gemini', geminiRouter);
+  app.use('/api/submissions', submissionsRouter);
+  app.use('/api/cron', cronRouter);
+
+  app.use(notFound);
+  app.use(errorHandler);
+  return app;
+}
