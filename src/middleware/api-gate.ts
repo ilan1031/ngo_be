@@ -4,7 +4,11 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { SESSION_COOKIE, verifySession } from '../lib/auth/session.js';
 
 // APIs that do their own authentication (credentials or bearer token).
-const PUBLIC_API_PATHS = ['/api/v1/auth/login', '/api/v1/auth/logout', '/api/cron/offload'];
+const PUBLIC_API_PATHS = ['/api/v1/auth/login', '/api/v1/auth/logout', '/api/cron/offload', '/api/cron/reminders'];
+// Read-only endpoints for people without an account, such as an attendee opening their ticket.
+const PUBLIC_READ_PREFIX = '/api/public/';
+// Public writes: registering, donating and the attendee app (each route rate-limits and validates).
+const PUBLIC_WRITE_PREFIXES = ['/api/public/events/', '/api/public/attendee/'];
 // APIs still reachable while a password change is pending.
 const PASSWORD_CHANGE_APIS = ['/api/v1/auth/me', '/api/v1/auth/change-password', '/api/v1/auth/logout'];
 
@@ -47,7 +51,9 @@ export function apiGate(allowedOrigins: Set<string>): RequestHandler {
       }
     }
 
-    if (PUBLIC_API_PATHS.includes(pathname)) {
+    const publicRead = pathname.startsWith(PUBLIC_READ_PREFIX) && ['GET', 'HEAD'].includes(req.method);
+    const publicWrite = req.method === 'POST' && PUBLIC_WRITE_PREFIXES.some((p) => pathname.startsWith(p));
+    if (PUBLIC_API_PATHS.includes(pathname) || publicRead || publicWrite) {
       next();
       return;
     }

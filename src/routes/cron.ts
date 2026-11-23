@@ -4,6 +4,7 @@ import { getSupabaseAdmin, isSupabaseAdminConfigured } from '../lib/supabase.js'
 import { getGDriveClient, isGDriveConfigured } from '../lib/gdrive.js';
 import { convertJsonToParquetBuffer, isParquetEngineAvailable } from '../lib/duckdb-engine.js';
 import { jsonBody } from '../middleware/json-body.js';
+import { runReminders } from '../lib/events/hub.js';
 
 const HIGH_WATERMARK_BYTES = 375 * 1024 * 1024; // 375 MB (75% of 500 MB)
 const BATCH_SIZE = 5000;
@@ -158,4 +159,13 @@ cronRouter.get('/offload', authorizeCron, async (_req: Request, res: Response) =
     status: isSupabaseAdminConfigured() && isGDriveConfigured() ? 'ready' : 'pending_configuration',
     parquetEngine: (await isParquetEngineAvailable()) ? 'available' : 'unavailable',
   });
+});
+
+/** Sends event reminders that are due. For hosts without a long-running process. */
+cronRouter.post('/reminders', authorizeCron, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await runReminders());
+  } catch (err) {
+    next(err);
+  }
 });

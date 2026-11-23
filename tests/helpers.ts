@@ -7,7 +7,7 @@ export const FRONTEND_ORIGIN = 'http://localhost:3000';
 
 const app = createApp();
 
-type Init = { method?: 'get' | 'post' | 'patch' | 'delete'; body?: unknown; cookie?: string; headers?: Record<string, string> };
+type Init = { method?: 'get' | 'post' | 'put' | 'patch' | 'delete'; body?: unknown; cookie?: string; headers?: Record<string, string> };
 
 /** Sends a request through the whole app: gate, routes and error handling. A string body is sent raw. */
 export function send(path: string, init: Init = {}) {

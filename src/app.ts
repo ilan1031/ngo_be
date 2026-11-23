@@ -8,6 +8,10 @@ import { eventsRouter } from './routes/events.js';
 import { geminiRouter } from './routes/gemini.js';
 import { orgRouter } from './routes/org.js';
 import { submissionsRouter } from './routes/submissions.js';
+import { publicTicketsRouter, ticketsRouter } from './routes/tickets.js';
+import { eventHubRouter } from './routes/event-hub.js';
+import { publicEventsRouter } from './routes/public-events.js';
+import { webhooksRouter } from './routes/webhooks.js';
 import { usersRouter } from './routes/users.js';
 
 export function createApp() {
@@ -39,6 +43,11 @@ export function createApp() {
   app.use('/api/gemini', geminiRouter);
   app.use('/api/submissions', submissionsRouter);
   app.use('/api/cron', cronRouter);
+  app.use('/api/v1/tickets', ticketsRouter);
+  app.use('/api/public', publicTicketsRouter);
+  app.use('/api/public', publicEventsRouter);
+  app.use('/api/v1/event-hub', eventHubRouter);
+  app.use('/api/v1/webhooks', webhooksRouter);
 
   app.use(notFound);
   app.use(errorHandler);

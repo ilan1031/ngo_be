@@ -184,3 +184,36 @@ CREATE TABLE IF NOT EXISTS public.auth_accounts (
     data JSONB NOT NULL
 );
 ALTER TABLE public.auth_accounts ENABLE ROW LEVEL SECURITY;
+
+
+-- ------------------------------------------------------------------------------
+-- Event tickets and check-ins (src/lib/tickets/ticket-store.ts).
+-- RLS on with no policy: reachable only with the service-role key, never the anon key.
+-- status is a column so a check-in can be a conditional update that only one scanner wins.
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.event_tickets (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    short_code TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('valid', 'checked_in', 'cancelled')),
+    holder_email TEXT,
+    data JSONB NOT NULL,
+    UNIQUE (event_id, short_code)
+);
+CREATE INDEX IF NOT EXISTS event_tickets_event_idx ON public.event_tickets (event_id);
+ALTER TABLE public.event_tickets ENABLE ROW LEVEL SECURITY;
+
+-- Event features (registrations, program, polls, donations, certificates, outbox, webhooks, ...).
+-- One generic table; each row is a JSON record in a named collection. Written only by the API
+-- with the service-role key, so RLS is on with no policies.
+create table if not exists public.app_records (
+  collection text not null,
+  id text not null,
+  event_id text,
+  data jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (collection, id)
+);
+create index if not exists app_records_event_idx on public.app_records (collection, event_id);
+alter table public.app_records enable row level security;
