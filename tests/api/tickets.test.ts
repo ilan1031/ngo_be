@@ -12,8 +12,8 @@ const checkIn = (cookie: string, body: object) => send('/api/v1/tickets/check-in
 
 beforeAll(async () => {
   admin = await login(SEED.superAdmin);
-  officer = (await provisionUser(admin, 'ticket.officer@ngo-demo.org', 'Field Officer')).cookie;
-  volunteer = (await provisionUser(admin, 'ticket.vol@ngo-demo.org', 'Volunteer')).cookie;
+  officer = (await provisionUser(admin, 'ticket.officer@abielan.in', 'Field Officer')).cookie;
+  volunteer = (await provisionUser(admin, 'ticket.vol@abielan.in', 'Volunteer')).cookie;
 });
 
 describe('issuing tickets', () => {

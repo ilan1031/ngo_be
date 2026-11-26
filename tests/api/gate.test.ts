@@ -4,7 +4,7 @@ import { signSession } from '../../src/lib/auth/session.js';
 import { allowedOriginsFromEnv } from '../../src/middleware/api-gate.js';
 import { FRONTEND_ORIGIN, send } from '../helpers.js';
 
-const cookieFor = (mcp: boolean) => signSession({ sub: 'usr-1', email: 'a@ngo-demo.org', name: 'A', role: 'Super Admin', mcp, sv: 1 });
+const cookieFor = (mcp: boolean) => signSession({ sub: 'usr-1', email: 'a@abielan.in', name: 'A', role: 'Super Admin', mcp, sv: 1 });
 
 describe('default-deny gate', () => {
   it('answers unauthenticated API calls with 401, even on unknown paths', async () => {

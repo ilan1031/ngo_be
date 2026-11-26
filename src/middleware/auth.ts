@@ -5,6 +5,8 @@ import type { Role } from '../types.js';
 import { SESSION_COOKIE, sessionCookieOptions, signSession, verifySession } from '../lib/auth/session.js';
 import { findUserById, type AuthUserRecord } from '../lib/auth/user-store.js';
 import { hasRole } from '../lib/auth/policy.js';
+import { canAccessOrg, DEFAULT_ORG, withEffectiveRole } from '../lib/tenancy.js';
+import { permissionsFor } from '../lib/access.js';
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -12,14 +14,17 @@ declare global {
     interface Request {
       /** Set by requireAuth. */
       user?: AuthUserRecord;
+      /** Set by requireAuth: what this account may open and do. */
+      permissions?: ReadonlySet<string>;
     }
   }
 }
 
-export function requireAuth(opts: { roles?: readonly Role[]; allowPasswordChangePending?: boolean } = {}): RequestHandler {
+export function requireAuth(opts: { roles?: readonly Role[]; permission?: string; allowPasswordChangePending?: boolean } = {}): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction) => {
     const session = await verifySession(req.cookies?.[SESSION_COOKIE]);
-    const user = session ? await findUserById(session.sub) : undefined;
+    const stored = session ? await findUserById(session.sub) : undefined;
+    const user = stored && withEffectiveRole(stored);
 
     if (!session || !user || user.sessionVersion !== session.sv || user.status !== 'Active') {
       if (session) clearSessionCookie(res);
@@ -35,11 +40,37 @@ export function requireAuth(opts: { roles?: readonly Role[]; allowPasswordChange
       return;
     }
     req.user = user;
+    req.permissions = new Set(await permissionsFor(user));
+    if (opts.permission && !req.permissions.has(opts.permission)) {
+      res.status(403).json({ error: 'You do not have permission to perform this action.' });
+      return;
+    }
     next();
   };
 }
 
-export async function setSessionCookie(res: Response, user: AuthUserRecord) {
+/** Passes when the signed-in account holds any of these. Use after requireAuth. */
+export const requirePermission =
+  (...anyOf: string[]): RequestHandler =>
+  (req, res, next) => {
+    if (!anyOf.some((key) => req.permissions?.has(key))) {
+      res.status(403).json({ error: 'You do not have permission to perform this action.' });
+      return;
+    }
+    next();
+  };
+
+/** For data that predates organizations (it belongs to the first one). Use after requireAuth. */
+export const defaultOrgOnly: RequestHandler = (req, res, next) => {
+  if (!canAccessOrg(req.user!, DEFAULT_ORG)) {
+    res.status(403).json({ error: 'This data belongs to another organization.' });
+    return;
+  }
+  next();
+};
+
+export async function setSessionCookie(res: Response, account: AuthUserRecord) {
+  const user = withEffectiveRole(account);
   const token = await signSession({
     sub: user.id,
     email: user.email,
@@ -47,6 +78,8 @@ export async function setSessionCookie(res: Response, user: AuthUserRecord) {
     role: user.role,
     mcp: user.mustChangePassword,
     sv: user.sessionVersion,
+    // The Super Admin has everything, so listing it would only bloat the cookie.
+    perms: user.role === 'Super Admin' ? undefined : await permissionsFor(user),
   });
   res.cookie(SESSION_COOKIE, token, sessionCookieOptions);
 }

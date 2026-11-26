@@ -10,6 +10,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
 import { getSupabaseAdmin, isSupabaseAdminConfigured } from '../supabase.js';
+import { replaceFile } from '../records.js';
 
 export type TicketStatus = 'valid' | 'checked_in' | 'cancelled';
 
@@ -20,6 +21,8 @@ export interface TicketRecord {
   /** Short code staff can type when a screen will not scan. Unique within its event. */
   shortCode: string;
   eventId: string;
+  /** Owning organization; unset on tickets issued before organizations existed. */
+  organizationId?: string;
   eventTitle: string;
   eventDate: string;
   eventLocation?: string;
@@ -99,7 +102,7 @@ async function writeFile(records: TicketRecord[]): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(records, null, 2), { mode: 0o600 });
-  await fs.rename(tmp, file);
+  await replaceFile(tmp, file);
 }
 
 // Serialise read-modify-write cycles within this process, so two scans of one ticket cannot both win.
@@ -143,6 +146,7 @@ export async function listTickets(eventId: string): Promise<TicketRecord[]> {
 
 export interface TicketedEvent {
   eventId: string;
+  organizationId?: string;
   eventTitle: string;
   eventDate: string;
   total: number;
@@ -161,7 +165,7 @@ export async function listTicketedEvents(): Promise<TicketedEvent[]> {
   }
   const byEvent = new Map<string, TicketedEvent>();
   for (const t of all) {
-    const e = byEvent.get(t.eventId) ?? { eventId: t.eventId, eventTitle: t.eventTitle, eventDate: t.eventDate, total: 0, checkedIn: 0 };
+    const e = byEvent.get(t.eventId) ?? { eventId: t.eventId, organizationId: t.organizationId, eventTitle: t.eventTitle, eventDate: t.eventDate, total: 0, checkedIn: 0 };
     if (t.status !== 'cancelled') e.total += 1;
     if (t.status === 'checked_in') e.checkedIn += 1;
     byEvent.set(t.eventId, e);
@@ -187,7 +191,7 @@ async function findByShortCode(eventId: string, shortCode: string): Promise<Tick
   return (await readFile()).find((t) => t.eventId === eventId && t.shortCode === shortCode);
 }
 
-async function findById(id: string): Promise<TicketRecord | undefined> {
+export async function findById(id: string): Promise<TicketRecord | undefined> {
   if (isSupabaseAdminConfigured()) {
     const { data, error } = await remote().from(TABLE).select('data').eq('id', id).maybeSingle();
     if (error) throw new Error(`Ticket store unavailable: ${error.message}`);
@@ -201,6 +205,7 @@ export interface IssueInput {
   event: { id: string; title: string; date: string; location?: string };
   holders: { name: string; email?: string; submissionId?: string }[];
   issuedBy: string;
+  organizationId?: string;
 }
 
 /**
@@ -218,6 +223,7 @@ export async function issueTickets(input: IssueInput): Promise<{ tickets: Ticket
       code: newCode(),
       shortCode,
       eventId: input.event.id,
+      organizationId: input.organizationId,
       eventTitle: input.event.title,
       eventDate: input.event.date,
       eventLocation: input.event.location,

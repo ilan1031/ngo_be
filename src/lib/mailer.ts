@@ -42,7 +42,7 @@ export async function sendMail(input: MailInput): Promise<OutboxRecord> {
   if (t) {
     try {
       await t.sendMail({
-        from: process.env.MAIL_FROM || 'NGO Ops <no-reply@localhost>',
+        from: process.env.MAIL_FROM || `${process.env.APP_NAME || 'Amai'} <no-reply@localhost>`,
         to: input.to,
         subject: input.subject,
         text: input.text,

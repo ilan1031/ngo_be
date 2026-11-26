@@ -11,3 +11,4 @@ process.env.AUTH_SECRET = 'test-secret-that-is-at-least-32-characters-long';
 delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 delete process.env.ALLOWED_ORIGINS;
+delete process.env.SUPER_ADMIN_EMAIL;

@@ -10,8 +10,8 @@ let volunteer: string;
 beforeAll(async () => {
   superAdmin = await login(SEED.superAdmin);
   unitHead = await login(SEED.unitHead);
-  officer = (await provisionUser(superAdmin, 'officer.routes@ngo-demo.org', 'Field Officer')).cookie;
-  volunteer = (await provisionUser(superAdmin, 'vol.routes@ngo-demo.org', 'Volunteer')).cookie;
+  officer = (await provisionUser(superAdmin, 'officer.routes@abielan.in', 'Field Officer')).cookie;
+  volunteer = (await provisionUser(superAdmin, 'vol.routes@abielan.in', 'Volunteer')).cookie;
 });
 
 describe('calendar API', () => {
@@ -51,7 +51,7 @@ describe('calendar API', () => {
 
   it('only lets the creator or a manager change an event (SEC-29)', async () => {
     const created = (await send(PATH, { cookie: officer, body: newEvent })).body;
-    const otherOfficer = (await provisionUser(superAdmin, 'officer.other@ngo-demo.org', 'Field Officer')).cookie;
+    const otherOfficer = (await provisionUser(superAdmin, 'officer.other@abielan.in', 'Field Officer')).cookie;
 
     // Seeded events and events created by someone else are off limits to a Field Officer.
     expect((await patch(officer, { id: 'ev-2', title: 'hijack' })).status).toBe(403);
@@ -118,14 +118,15 @@ describe('scope and limits', () => {
     expect(res.body.dbQueryFilter).toEqual({ org_id: 'org-1', branch_id: 'br-1', dept_id: 'dept-1', dept_unit_id: 'unit-1' });
   });
 
-  it('never returns the unrestricted filter to a scoped role missing its hierarchy ids', async () => {
-    // `volunteer` was provisioned without organisation ids.
+  it('never returns the unrestricted filter to a scoped role', async () => {
+    // Accounts always belong to an organization now, so the filter is at least limited to it.
     const res = await send('/api/v1/scope', { cookie: volunteer, headers: { 'x-user-type': 'SUPER_ADMIN' } });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
+    expect(res.body.dbQueryFilter).toEqual({ org_id: 'org-1' });
   });
 
   it('scopes field staff to whatever part of the hierarchy they belong to', async () => {
-    const partial = await provisionUser(superAdmin, 'vol.partial@ngo-demo.org', 'Volunteer', 'Provisioned1', { organizationId: 'org-2', branchId: 'br-9' });
+    const partial = await provisionUser(superAdmin, 'vol.partial@abielan.in', 'Volunteer', 'Provisioned1', { organizationId: 'org-2', branchId: 'br-9' });
     const res = await send('/api/v1/scope', { cookie: partial.cookie });
     expect(res.body.dbQueryFilter).toEqual({ org_id: 'org-2', branch_id: 'br-9' });
   });
@@ -133,7 +134,7 @@ describe('scope and limits', () => {
   it('requires an admin for limits and keeps Org Admins to their own org (SEC-21)', async () => {
     expect((await send('/api/v1/limits')).status).toBe(401);
     expect((await send('/api/v1/limits', { cookie: unitHead })).status).toBe(403);
-    const orgAdmin = (await provisionUser(superAdmin, 'org.admin@ngo-demo.org', 'Org Admin')).cookie;
+    const orgAdmin = (await provisionUser(superAdmin, 'org.admin@abielan.in', 'Org Admin')).cookie;
     expect((await send('/api/v1/limits?orgId=victim-org', { cookie: orgAdmin })).status).toBe(403);
     expect((await send('/api/v1/limits?orgId=victim-org', { cookie: superAdmin })).status).toBe(200);
   });

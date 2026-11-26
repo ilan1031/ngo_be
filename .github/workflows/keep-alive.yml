@@ -1,0 +1,21 @@
+# Pings the health API so the server and database stay awake, and fails loudly when they are down.
+# Set the repository variable HEALTH_URL to https://<your-api>/api/health (Settings > Variables).
+name: keep-alive
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: ${{ vars.HEALTH_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check API and database
+        env:
+          HEALTH_URL: ${{ vars.HEALTH_URL }}
+        run: curl --fail --silent --show-error --max-time 30 --retry 3 --retry-delay 15 --retry-all-errors "$HEALTH_URL"

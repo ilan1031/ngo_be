@@ -86,3 +86,29 @@ Vitest sends real HTTP requests through the whole app with Supertest, replaying 
 `QA_SECURITY_REPORT.md`. File paths in that report refer to the codebase before this repo was split out.
 Tests use a throwaway credential store in the OS temp folder and never load `.env`, so they cannot reach
 a configured Supabase project.
+
+## Production
+
+Deploy the API as **one instance**: rate limits and the ordering of writes are kept in memory.
+
+1. **Database.** On a new Supabase project, run `supabase/schema.sql` once. On a project set up
+   before `app_records` existed, run `supabase/migrations/0001_app_records.sql` instead.
+2. **Settings** (see `.env.example`):
+
+   | Variable | Needed | Notes |
+   |---|---|---|
+   | `NODE_ENV=production` | yes | Secure cookies, no demo accounts |
+   | `AUTH_SECRET` | yes | 32+ random characters, the same as the frontend's |
+   | `ALLOWED_ORIGINS` | yes | The frontend's https address |
+   | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | yes | Server only; never in the frontend |
+   | `SUPER_ADMIN_EMAIL` | yes | The only account that can be Super Admin |
+   | `PUBLIC_APP_URL` | recommended | Links in emails |
+   | `SMTP_URL`, `MAIL_FROM` | for email | Without them no email leaves the server |
+
+3. **First account.** `npm run seed:live -- --owner-only` creates the Super Admin and nothing else.
+4. **Start.** `npm ci`, `npm run build`, `npm start`.
+5. **Monitoring.** `GET /api/health` answers 200 only when the database does. Set the repository
+   variable `HEALTH_URL` to it for the keep-alive workflow (it runs from the default branch).
+
+The frontend is built with `BACKEND_URL` and `AUTH_SECRET` set, then started with `npm start`,
+or from `.next/standalone/server.js` (copy `public/` and `.next/static/` beside it).

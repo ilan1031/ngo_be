@@ -8,7 +8,7 @@ const PUBLIC_API_PATHS = ['/api/v1/auth/login', '/api/v1/auth/logout', '/api/cro
 // Read-only endpoints for people without an account, such as an attendee opening their ticket.
 const PUBLIC_READ_PREFIX = '/api/public/';
 // Public writes: registering, donating and the attendee app (each route rate-limits and validates).
-const PUBLIC_WRITE_PREFIXES = ['/api/public/events/', '/api/public/attendee/'];
+const PUBLIC_WRITE_PREFIXES = ['/api/public/events/', '/api/public/attendee/', '/api/public/forms/', '/api/public/signup'];
 // APIs still reachable while a password change is pending.
 const PASSWORD_CHANGE_APIS = ['/api/v1/auth/me', '/api/v1/auth/change-password', '/api/v1/auth/logout'];
 

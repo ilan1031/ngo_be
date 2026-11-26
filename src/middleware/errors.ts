@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { StoreError } from '../lib/auth/user-store.js';
+import { isMissingTable } from '../lib/records.js';
 
 export function notFound(_req: Request, res: Response) {
   res.status(404).json({ error: 'Not found.' });
@@ -29,5 +30,14 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   }
 
   console.error(`[${req.method} ${req.originalUrl.split('?')[0]}]`, err);
+  if (isMissingTable(err)) {
+    res.status(503).json({ error: 'The database is not set up yet. Run supabase/migrations/0001_app_records.sql in Supabase.' });
+    return;
+  }
+  // The database (Supabase) can't be reached: say so, instead of a bare 500.
+  if (err instanceof Error && /store unavailable/i.test(err.message)) {
+    res.status(503).json({ error: 'The data service is unavailable right now. Please try again shortly.' });
+    return;
+  }
   res.status(500).json({ error: 'Internal server error.' });
 }

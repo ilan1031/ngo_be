@@ -1,5 +1,7 @@
 import { Router, type Request, type Response } from 'express';
-import { findUserByEmail, findUserById, toPublicUser, updateUserRecord } from '../lib/auth/user-store.js';
+import { findUserByEmail, findUserById, toPublicUser, updateUserRecord, type AuthUserRecord } from '../lib/auth/user-store.js';
+import { permissionsFor } from '../lib/access.js';
+import { withEffectiveRole } from '../lib/tenancy.js';
 import { getDummyHash, hashPassword, verifyPassword } from '../lib/auth/password.js';
 import { passwordPolicyErrors } from '../lib/auth/policy.js';
 import { SESSION_COOKIE, verifySession } from '../lib/auth/session.js';
@@ -9,6 +11,12 @@ import { clearSessionCookie, requireAuth, setSessionCookie } from '../middleware
 import { jsonBody } from '../middleware/json-body.js';
 
 const INVALID = { error: 'Invalid email or password.' };
+
+/** The signed-in person as the browser needs them: effective role and permissions included. */
+async function signedIn(account: AuthUserRecord) {
+  const user = withEffectiveRole(account);
+  return { ...toPublicUser(user), permissions: await permissionsFor(user) };
+}
 
 export const authRouter = Router();
 
@@ -52,7 +60,7 @@ authRouter.post('/login', jsonBody(4096), async (req: Request, res: Response) =>
 
   resetRateLimit(accountKey);
   await setSessionCookie(res, user);
-  res.json({ user: toPublicUser(user), mustChangePassword: user.mustChangePassword });
+  res.json({ user: await signedIn(user), mustChangePassword: user.mustChangePassword });
 });
 
 authRouter.post('/logout', async (req: Request, res: Response) => {
@@ -69,7 +77,7 @@ authRouter.post('/logout', async (req: Request, res: Response) => {
 authRouter.get('/me', requireAuth({ allowPasswordChangePending: true }), async (req: Request, res: Response) => {
   const user = req.user!;
   await setSessionCookie(res, user);
-  res.json({ user: toPublicUser(user), mustChangePassword: user.mustChangePassword });
+  res.json({ user: await signedIn(user), mustChangePassword: user.mustChangePassword });
 });
 
 authRouter.post(
@@ -113,6 +121,6 @@ authRouter.post(
       { revokeSessions: true }
     );
     await setSessionCookie(res, updated);
-    res.json({ success: true, user: toPublicUser(updated) });
+    res.json({ success: true, user: await signedIn(updated) });
   }
 );

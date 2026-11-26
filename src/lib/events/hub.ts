@@ -7,6 +7,7 @@ import { randomBytes, randomInt } from 'crypto';
 import { newId } from '../http.js';
 import { get, list, mutate, now, type BaseRecord } from '../records.js';
 import { sendMail } from '../mailer.js';
+import { DEFAULT_ORG, orgOf } from '../tenancy.js';
 import { emitWebhook } from '../webhooks.js';
 import { findByCode, issueTickets, listTickets, setTicketStatus, type TicketRecord } from '../tickets/ticket-store.js';
 
@@ -32,6 +33,8 @@ export interface TicketType {
 
 export interface EventSetup extends BaseRecord {
   eventId: string;
+  /** Owning organization; set when the event is first saved. */
+  organizationId?: string;
   title: string;
   date: string;
   time?: string;
@@ -98,12 +101,21 @@ export async function requireSetup(eventId: string, opts: { published?: boolean 
   return setup;
 }
 
+/** Which organization owns an event: from its setup, else its tickets; undefined if nobody has used it. */
+export async function eventOwner(eventId: string): Promise<string | undefined> {
+  const setup = await getSetup(eventId);
+  if (setup) return orgOf(setup);
+  const [ticket] = await listTickets(eventId);
+  return ticket ? orgOf(ticket) : undefined;
+}
+
 export type SetupInput = Omit<EventSetup, 'id' | 'createdAt' | 'updatedAt' | 'updatedBy'>;
 
 export function saveSetup(input: SetupInput, by: string): Promise<EventSetup> {
   return mutate<EventSetup, EventSetup>('event_setup', (all) => {
     const at = now();
     const i = all.findIndex((s) => s.id === input.eventId);
+    if (i >= 0 && orgOf(all[i]) !== (input.organizationId || DEFAULT_ORG)) throw new HubError('Event not found.', 404);
     const next: EventSetup = { ...(i >= 0 ? all[i] : { createdAt: at }), ...input, id: input.eventId, updatedAt: at, updatedBy: by } as EventSetup;
     if (!next.ticketTypes.length) next.ticketTypes = [DEFAULT_TICKET];
     if (i >= 0) all[i] = next;
@@ -144,7 +156,7 @@ function icsFor(setup: EventSetup): string {
   const stamp = now().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const esc = (s = '') => s.replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
   return [
-    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//NGO Ops//Events//EN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Amai//Events//EN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
     `UID:${setup.eventId}@ngo-ops`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${y}${m}${d}`,
     `SUMMARY:${esc(setup.title)}`, `LOCATION:${esc(setup.location)}`, `DESCRIPTION:${esc(setup.description)}`,
     `URL:${frontend()}/e/${setup.eventId}`, 'END:VEVENT', 'END:VCALENDAR', '',
@@ -157,6 +169,7 @@ async function issueFor(setup: EventSetup, reg: Registration, by: string): Promi
     event: { id: setup.eventId, title: setup.title, date: setup.date, location: setup.location },
     holders: [{ name: reg.name, email: reg.email }],
     issuedBy: by,
+    organizationId: orgOf(setup),
   });
   return tickets[0];
 }
@@ -228,7 +241,7 @@ export async function register(eventId: string, input: RegisterInput, source: Re
       eventId,
     });
   }
-  emitWebhook('registration.created', publicRegistration(final));
+  emitWebhook('registration.created', publicRegistration(final), orgOf(setup));
   return { registration: final, existing: false };
 }
 
@@ -261,7 +274,7 @@ export async function promoteWaitlist(eventId: string, by: string): Promise<Regi
     const ticket = await issueFor(setup, r, by);
     const done = await patchRegistration(r.id, { ticketId: ticket.id, ticketCode: ticket.code });
     await sendMail({ to: r.email, subject: `A spot opened: ${setup.title}`, text: confirmationText(setup, done), kind: 'promotion', eventId, ics: icsFor(setup) });
-    emitWebhook('registration.updated', publicRegistration(done));
+    emitWebhook('registration.updated', publicRegistration(done), orgOf(setup));
     result.push(done);
   }
   return result;
@@ -288,7 +301,7 @@ export async function updateRegistration(id: string, change: { status?: Registra
   if (next.status === 'confirmed' && current.status === 'cancelled' && next.ticketId) {
     await setTicketStatus(next.ticketId, 'valid').catch(() => undefined);
   }
-  emitWebhook('registration.updated', publicRegistration(next));
+  emitWebhook('registration.updated', publicRegistration(next), orgOf((await getSetup(next.eventId)) ?? {}));
   return next;
 }
 
@@ -415,7 +428,7 @@ export async function donate(eventId: string, input: { amount: number; name: str
     kind: 'receipt',
     eventId,
   });
-  emitWebhook('donation.created', { id: d.id, eventId, amount: d.amount, currency: d.currency, status: d.status, receiptNo: d.receiptNo });
+  emitWebhook('donation.created', { id: d.id, eventId, amount: d.amount, currency: d.currency, status: d.status, receiptNo: d.receiptNo }, orgOf(setup));
   return d;
 }
 
@@ -472,7 +485,7 @@ export async function issueCertificate(setup: EventSetup, reg: Registration): Pr
   });
   if (fresh) {
     await sendMail({ to: reg.email, subject: `Your certificate: ${setup.title}`, text: `Hi ${reg.name},\n\nYour certificate of participation is ready: ${frontend()}/c/${cert.token}`, kind: 'certificate', eventId: setup.eventId });
-    emitWebhook('certificate.issued', { eventId: setup.eventId, registrationId: reg.id, name: reg.name });
+    emitWebhook('certificate.issued', { eventId: setup.eventId, registrationId: reg.id, name: reg.name }, orgOf(setup));
   }
   return cert;
 }

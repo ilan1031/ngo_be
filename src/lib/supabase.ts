@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { resilientFetcher } from './resilient-fetch.js';
 
 let supabaseAdminClient: SupabaseClient | null = null;
 
@@ -13,6 +14,6 @@ export function getSupabaseAdmin(): SupabaseClient | null {
   const url = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !serviceKey) return null;
-  supabaseAdminClient = createClient(url, serviceKey, { auth: { persistSession: false } });
+  supabaseAdminClient = createClient(url, serviceKey, { auth: { persistSession: false }, global: { fetch: resilientFetcher() } });
   return supabaseAdminClient;
 }

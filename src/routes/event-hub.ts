@@ -1,13 +1,13 @@
 // Organizer API for an event's hub: setup, registrations, program, engagement, messages,
 // donations, quiz, certificates and analytics. Event editors only.
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { EVENT_EDITOR_ROLES } from '../lib/auth/policy.js';
 import { isEmail, optionalString } from '../lib/http.js';
 import { listOutbox, isMailConfigured } from '../lib/mailer.js';
 import { get, mutate, now } from '../lib/records.js';
 import {
   analytics,
   DEFAULT_TICKET,
+  eventOwner,
   getSetup,
   HubError,
   issueAllCertificates,
@@ -31,8 +31,9 @@ import {
   type Segment,
   type TicketType,
 } from '../lib/events/hub.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requirePermission } from '../middleware/auth.js';
 import { jsonBody } from '../middleware/json-body.js';
+import { canAccessOrg, isSuperAdmin, orgOf } from '../lib/tenancy.js';
 
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -78,7 +79,26 @@ const eventId = (req: Request) => {
 };
 
 export const eventHubRouter = Router();
-eventHubRouter.use(requireAuth({ roles: EVENT_EDITOR_ROLES }));
+eventHubRouter.use(requireAuth());
+// Reading an event hub needs the Events page; changing anything needs event editing.
+eventHubRouter.use((req, res, next) => requirePermission(req.method === 'GET' ? 'events.view' : 'events.edit')(req, res, next));
+
+// Organization separation for every route under an event: another organization's event is
+// "not found", and nothing can be added to an event before an organization has claimed it.
+eventHubRouter.use('/:eventId', (req: Request, res: Response, next: NextFunction) => {
+  (async () => {
+    const owner = await eventOwner(eventId(req));
+    if (owner && !canAccessOrg(req.user!, owner)) throw new HubError('Event not found.', 404);
+    const claiming = req.method === 'PUT' && req.path === '/';
+    if (!owner && req.method !== 'GET' && !claiming) throw new HubError('Save the event first.', 409);
+    res.locals.owner = owner;
+    next();
+  })().catch((err) => {
+    if (err instanceof Bad) res.status(400).json({ error: err.message });
+    else if (err instanceof HubError) res.status(err.status).json({ error: err.message });
+    else next(err);
+  });
+});
 
 // ── setup ─────────────────────────────────────────────────────────────────
 eventHubRouter.get('/:eventId', handle(async (req, res) => {
@@ -102,9 +122,11 @@ eventHubRouter.put('/:eventId', jsonBody(), handle(async (req, res) => {
   }));
   const reminder = Array.isArray(b.reminderHours) ? b.reminderHours.map((h) => Math.floor(num(h, 'Reminder hours', 1, 24 * 30))) : [24];
   const cert = (b.certificate ?? {}) as Record<string, unknown>;
+  const requested = typeof b.organizationId === 'string' && ID.test(b.organizationId) ? b.organizationId : undefined;
   const setup = await saveSetup(
     {
       eventId: id,
+      organizationId: (res.locals.owner as string | undefined) ?? (isSuperAdmin(req.user!) && requested ? requested : orgOf(req.user!)),
       title: str(b.title, 200, 'Title')!,
       date,
       time: str(b.time, 20, 'Time', false),

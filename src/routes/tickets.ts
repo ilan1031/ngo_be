@@ -1,10 +1,10 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { EVENT_EDITOR_ROLES } from '../lib/auth/policy.js';
 import { clientIp, isEmail, optionalString } from '../lib/http.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import {
   checkIn,
   findByCode,
+  findById,
   issueTickets,
   listTicketedEvents,
   listTickets,
@@ -15,12 +15,15 @@ import {
   TicketError,
   type TicketRecord,
 } from '../lib/tickets/ticket-store.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requirePermission } from '../middleware/auth.js';
 import { jsonBody } from '../middleware/json-body.js';
 import { emitWebhook } from '../lib/webhooks.js';
+import { eventOwner } from '../lib/events/hub.js';
+import { canAccessOrg, orgOf } from '../lib/tenancy.js';
 
-// Issuing and door check-in are for event editors: managers and field officers.
-const TICKET_ROLES = EVENT_EDITOR_ROLES;
+// Whoever edits events can do everything here; otherwise it follows the Check-in permissions.
+const may = (...keys: string[]) => [requireAuth(), requirePermission(...keys, 'events.edit')];
+const CAN_VIEW = may('checkin.view');
 const MAX_HOLDERS = 500;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const CODE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -50,14 +53,19 @@ function sendTicketError(err: unknown, res: Response, next: NextFunction) {
 
 export const ticketsRouter = Router();
 
-ticketsRouter.get('/events', requireAuth({ roles: TICKET_ROLES }), async (_req: Request, res: Response) => {
-  res.json({ events: await listTicketedEvents() });
+ticketsRouter.get('/events', ...CAN_VIEW, async (req: Request, res: Response) => {
+  res.json({ events: (await listTicketedEvents()).filter((e) => canAccessOrg(req.user!, orgOf(e))) });
 });
 
-ticketsRouter.get('/', requireAuth({ roles: TICKET_ROLES }), async (req: Request, res: Response) => {
+ticketsRouter.get('/', ...CAN_VIEW, async (req: Request, res: Response) => {
   const eventId = typeof req.query.eventId === 'string' ? req.query.eventId : '';
   if (!ID.test(eventId)) {
     res.status(400).json({ error: 'eventId is required.' });
+    return;
+  }
+  const owner = await eventOwner(eventId);
+  if (owner && !canAccessOrg(req.user!, owner)) {
+    res.status(404).json({ error: 'Event not found.' });
     return;
   }
   const tickets = await listTickets(eventId);
@@ -72,7 +80,7 @@ ticketsRouter.get('/', requireAuth({ roles: TICKET_ROLES }), async (req: Request
   });
 });
 
-ticketsRouter.post('/', requireAuth({ roles: TICKET_ROLES }), jsonBody(200 * 1024), async (req: Request, res: Response) => {
+ticketsRouter.post('/', ...may('checkin.create'), jsonBody(200 * 1024), async (req: Request, res: Response) => {
   const { event, holders } = req.body as { event?: Record<string, unknown>; holders?: unknown };
   const eventId = event?.id;
   const title = optionalString(event?.title, 200);
@@ -105,7 +113,13 @@ ticketsRouter.post('/', requireAuth({ roles: TICKET_ROLES }), jsonBody(200 * 102
     clean.push({ name, email: email ? (email as string).trim() : undefined, submissionId: submissionId as string | undefined });
   }
 
+  const owner = await eventOwner(eventId);
+  if (owner && !canAccessOrg(req.user!, owner)) {
+    res.status(404).json({ error: 'Event not found.' });
+    return;
+  }
   const { tickets, created } = await issueTickets({
+    organizationId: owner ?? orgOf(req.user!),
     event: { id: eventId, title, date, location: optionalString(event?.location, 200) },
     holders: clean,
     issuedBy: req.user!.name,
@@ -116,7 +130,7 @@ ticketsRouter.post('/', requireAuth({ roles: TICKET_ROLES }), jsonBody(200 * 102
 
 ticketsRouter.post(
   '/check-in',
-  requireAuth({ roles: TICKET_ROLES }),
+  ...may('checkin.edit'),
   limit((req) => `checkin:${req.user!.id}`, 120, 60 * 1000),
   jsonBody(2048),
   async (req: Request, res: Response) => {
@@ -133,20 +147,40 @@ ticketsRouter.post(
       return;
     }
 
+    // Another organization's event or ticket looks exactly like one that does not exist.
+    const owner = await eventOwner(eventId);
+    if (owner && !canAccessOrg(req.user!, owner)) {
+      res.status(404).json({ result: 'not_found' });
+      return;
+    }
     const outcome = await checkIn(lookup, eventId, req.user!.name);
-    if (outcome.result === 'checked_in') emitWebhook('checkin.completed', { eventId, ticketId: outcome.ticket.id, holderName: outcome.ticket.holderName, checkedInAt: outcome.ticket.checkedInAt });
+    if ('ticket' in outcome && !canAccessOrg(req.user!, orgOf(outcome.ticket))) {
+      res.status(404).json({ result: 'not_found' });
+      return;
+    }
+    if (outcome.result === 'checked_in') emitWebhook('checkin.completed', { eventId, ticketId: outcome.ticket.id, holderName: outcome.ticket.holderName, checkedInAt: outcome.ticket.checkedInAt }, orgOf(outcome.ticket));
     const status = { checked_in: 200, already_checked_in: 409, wrong_event: 409, cancelled: 410, not_found: 404 }[outcome.result];
     res.status(status).json('ticket' in outcome ? { result: outcome.result, ticket: staffTicket(outcome.ticket) } : { result: outcome.result });
   }
 );
 
-ticketsRouter.patch('/:id', requireAuth({ roles: TICKET_ROLES }), jsonBody(1024), async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+ticketsRouter.patch('/:id', ...may('checkin.edit', 'checkin.delete'), jsonBody(1024), async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
   const status = (req.body as { status?: unknown }).status;
   if (!ID.test(req.params.id) || (status !== 'valid' && status !== 'cancelled')) {
     res.status(400).json({ error: "status must be 'valid' or 'cancelled'." });
     return;
   }
+  // Cancelling removes a ticket from use; restoring or undoing a check-in changes it.
+  if (!req.permissions!.has('events.edit') && !req.permissions!.has(status === 'cancelled' ? 'checkin.delete' : 'checkin.edit')) {
+    res.status(403).json({ error: 'You do not have permission to do this.' });
+    return;
+  }
   try {
+    const existing = await findById(req.params.id);
+    if (existing && !canAccessOrg(req.user!, orgOf(existing))) {
+      res.status(404).json({ error: 'Ticket not found.' });
+      return;
+    }
     res.json({ ticket: staffTicket(await setTicketStatus(req.params.id, status)) });
   } catch (err) {
     sendTicketError(err, res, next);

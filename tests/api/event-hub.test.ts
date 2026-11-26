@@ -34,7 +34,7 @@ let regA = '';
 
 beforeAll(async () => {
   admin = await login(SEED.superAdmin);
-  volunteer = (await provisionUser(admin, 'hub.vol@ngo-demo.org', 'Volunteer')).cookie;
+  volunteer = (await provisionUser(admin, 'hub.vol@abielan.in', 'Volunteer')).cookie;
 });
 
 describe('setup and the public page', () => {

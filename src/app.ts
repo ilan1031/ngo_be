@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser';
 import express from 'express';
 import { allowedOriginsFromEnv, apiGate } from './middleware/api-gate.js';
 import { errorHandler, notFound } from './middleware/errors.js';
+import { defaultOrgOnly, requireAuth } from './middleware/auth.js';
 import { authRouter } from './routes/auth.js';
 import { cronRouter } from './routes/cron.js';
 import { eventsRouter } from './routes/events.js';
@@ -13,6 +14,10 @@ import { eventHubRouter } from './routes/event-hub.js';
 import { publicEventsRouter } from './routes/public-events.js';
 import { webhooksRouter } from './routes/webhooks.js';
 import { usersRouter } from './routes/users.js';
+import { accessRouter } from './routes/access.js';
+import { workspaceRouter } from './routes/workspace.js';
+import { publicFormsRouter } from './routes/public-forms.js';
+import { healthReport } from './lib/health.js';
 
 export function createApp() {
   const app = express();
@@ -33,18 +38,28 @@ export function createApp() {
     res.json({ status: 'ok' });
   });
 
+  // The API and its database, for uptime monitors. /health only says the process is up.
+  app.get('/api/health', (_req, res, next) => {
+    healthReport()
+      .then((report) => res.status(report.status === 'ok' ? 200 : 503).json(report))
+      .catch(next);
+  });
+
   app.use(cookieParser());
   app.use('/api', apiGate(allowedOriginsFromEnv()));
 
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/users', usersRouter);
+  app.use('/api/v1/access', accessRouter);
+  app.use('/api/v1/workspace', workspaceRouter);
   app.use('/api/v1', orgRouter);
-  app.use('/api/events', eventsRouter);
+  app.use('/api/events', requireAuth(), defaultOrgOnly, eventsRouter);
   app.use('/api/gemini', geminiRouter);
-  app.use('/api/submissions', submissionsRouter);
+  app.use('/api/submissions', requireAuth(), defaultOrgOnly, submissionsRouter);
   app.use('/api/cron', cronRouter);
   app.use('/api/v1/tickets', ticketsRouter);
   app.use('/api/public', publicTicketsRouter);
+  app.use('/api/public', publicFormsRouter);
   app.use('/api/public', publicEventsRouter);
   app.use('/api/v1/event-hub', eventHubRouter);
   app.use('/api/v1/webhooks', webhooksRouter);

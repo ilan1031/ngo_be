@@ -14,6 +14,8 @@ export interface SessionPayload {
   role: Role;
   mcp: boolean; // must change password before using the app
   sv: number; // session version; bumped server-side to revoke existing sessions
+  /** Pages, actions and tabs allowed, for the frontend's page guards. Absent for the Super Admin. */
+  perms?: string[];
   iat: number;
   exp: number;
 }

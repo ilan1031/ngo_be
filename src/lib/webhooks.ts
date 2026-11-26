@@ -8,6 +8,7 @@ import { lookup } from 'dns/promises';
 import { isIP } from 'net';
 import { newId } from './http.js';
 import { list, mutate, now, type BaseRecord } from './records.js';
+import { orgOf } from './tenancy.js';
 
 export const WEBHOOK_EVENTS = [
   'registration.created',
@@ -18,7 +19,14 @@ export const WEBHOOK_EVENTS = [
 ] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
+/** "webhook" posts signed JSON, "slack" posts a message, "whatsapp" is only a saved link. */
+export type IntegrationKind = 'webhook' | 'slack' | 'whatsapp';
+
 export interface WebhookEndpoint extends BaseRecord {
+  /** Unset means "webhook". */
+  kind?: IntegrationKind;
+  /** Owning organization, or "*" for a Super Admin hook that receives every organization's events. */
+  organizationId?: string;
   url: string;
   events: WebhookEvent[];
   secret: string;
@@ -36,6 +44,43 @@ export interface WebhookDelivery extends BaseRecord {
 }
 
 export const newWebhookSecret = () => `whsec_${randomBytes(24).toString('base64url')}`;
+
+const WHATSAPP_HOSTS = new Set(['chat.whatsapp.com', 'wa.me', 'api.whatsapp.com', 'whatsapp.com', 'www.whatsapp.com']);
+
+/** Slack and WhatsApp links must be theirs, so a lookalike cannot be saved. */
+export function connectionUrlProblem(kind: 'slack' | 'whatsapp', raw: string): string | null {
+  let url: URL | null = null;
+  try {
+    url = new URL(raw);
+  } catch {}
+  const safe = !!url && url.protocol === 'https:' && !url.username && !url.password && !url.port;
+  if (kind === 'slack') {
+    return safe && url!.hostname === 'hooks.slack.com' && url!.pathname.startsWith('/services/')
+      ? null
+      : 'Paste the Slack webhook link. It starts with https://hooks.slack.com/services/';
+  }
+  return safe && WHATSAPP_HOSTS.has(url!.hostname) && url!.pathname.length > 1
+    ? null
+    : 'Paste a WhatsApp link, such as https://chat.whatsapp.com/… or https://wa.me/…';
+}
+
+const TITLES: Record<WebhookEvent, string> = {
+  'registration.created': 'New registration',
+  'registration.updated': 'Registration changed',
+  'checkin.completed': 'Checked in',
+  'donation.created': 'New donation pledge',
+  'certificate.issued': 'Certificate issued',
+};
+
+/** The line posted to Slack. Slack reads <, > and & as markup, so they are escaped. */
+export function slackText(event: WebhookEvent, data: unknown): string {
+  const d = (data ?? {}) as Record<string, unknown>;
+  if (d.test) return ':white_check_mark: Slack is connected.';
+  const details = [d.holderName ?? d.name, d.eventTitle, d.amount === undefined ? undefined : `${d.currency ?? ''} ${d.amount}`.trim()]
+    .filter((v) => typeof v === 'string' && v)
+    .map((v) => String(v).slice(0, 200).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+  return [`*${TITLES[event]}*`, ...details].join(' · ');
+}
 
 function isPrivateAddress(ip: string): boolean {
   if (isIP(ip) === 6) {
@@ -73,7 +118,8 @@ export async function webhookUrlProblem(raw: string): Promise<string | null> {
 }
 
 async function deliver(endpoint: WebhookEndpoint, event: WebhookEvent, data: unknown): Promise<WebhookDelivery> {
-  const body = JSON.stringify({ id: newId('evt'), type: event, createdAt: now(), data });
+  const slack = endpoint.kind === 'slack';
+  const body = slack ? JSON.stringify({ text: slackText(event, data) }) : JSON.stringify({ id: newId('evt'), type: event, createdAt: now(), data });
   const signature = createHmac('sha256', endpoint.secret).update(body).digest('hex');
   const started = Date.now();
   let status: number | null = null;
@@ -85,7 +131,7 @@ async function deliver(endpoint: WebhookEndpoint, event: WebhookEvent, data: unk
     try {
       const res = await fetch(endpoint.url, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-ngo-event': event, 'x-ngo-signature': `sha256=${signature}` },
+        headers: slack ? { 'content-type': 'application/json' } : { 'content-type': 'application/json', 'x-ngo-event': event, 'x-ngo-signature': `sha256=${signature}` },
         body,
         redirect: 'manual',
         signal: AbortSignal.timeout(5000),
@@ -115,9 +161,10 @@ async function deliver(endpoint: WebhookEndpoint, event: WebhookEvent, data: unk
 }
 
 /** Fire-and-forget: never delays or fails the request that caused the event. */
-export function emitWebhook(event: WebhookEvent, data: unknown): void {
+export function emitWebhook(event: WebhookEvent, data: unknown, organizationId: string): void {
   void (async () => {
-    const endpoints = await list<WebhookEndpoint>('webhooks', (w) => w.active && w.events.includes(event));
+    // An endpoint only ever receives its own organization's events.
+    const endpoints = await list<WebhookEndpoint>('webhooks', (w) => w.active && w.kind !== 'whatsapp' && w.events.includes(event) && (w.organizationId === '*' || orgOf(w) === organizationId));
     await Promise.all(endpoints.map((e) => deliver(e, event, data)));
   })().catch(() => undefined);
 }

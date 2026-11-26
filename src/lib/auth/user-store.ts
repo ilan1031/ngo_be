@@ -9,6 +9,8 @@ import { randomUUID } from 'crypto';
 import type { Role } from '../../types.js';
 import { generateTempPassword, hashPassword } from './password.js';
 import { getSupabaseAdmin, isSupabaseAdminConfigured } from '../supabase.js';
+import { superAdminEmail } from '../tenancy.js';
+import { replaceFile } from '../records.js';
 
 export interface AuthUserRecord {
   id: string;
@@ -61,13 +63,38 @@ const STORE_FILE = path.join(DATA_DIR, 'auth-users.json');
 const SEED_NOTE_FILE = path.join(DATA_DIR, 'seed-credentials.txt');
 
 // Demo accounts matching the seed profiles in the frontend's context/app-context.tsx.
-const SEED_ACCOUNTS: { id: string; email: string; name: string; role: Role; status: 'Active' | 'Inactive'; mustChangePassword?: boolean }[] = [
-  { id: 'usr-1', email: 'superadmin@ngo-demo.org', name: 'Abielan Tech (Super Admin)', role: 'Super Admin', status: 'Active' },
-  { id: 'usr-2', email: 'marcus.vance@ngo-global.org', name: 'Marcus Vance', role: 'Branch Admin', status: 'Active' },
-  { id: 'usr-3', email: 'elena.rostova@ngo-global.org', name: 'Elena Rostova', role: 'Dept Admin', status: 'Active' },
-  { id: 'usr-4', email: 'david.kalu@ngo-global.org', name: 'David Kalu', role: 'Dept Unit Head', status: 'Active' },
-  { id: 'usr-5', email: 'amina.mansoor@ngo-global.org', name: 'Amina Al-Mansoor', role: 'Auditor', status: 'Inactive' },
-  { id: 'usr-6', email: 'trainee@ngo-global.org', name: 'New Volunteer Trainee', role: 'Volunteer', status: 'Active', mustChangePassword: true },
+// org-1 is the NGO workspace, org-2 the event management company.
+export interface SeedAccount {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  status: 'Active' | 'Inactive';
+  mustChangePassword?: boolean;
+  organizationId?: string;
+  branchId?: string;
+  departmentId?: string;
+  unitId?: string;
+}
+
+const NGO = { organizationId: 'org-1', branchId: 'br-1', departmentId: 'dept-1', unitId: 'unit-1' };
+const EVENTS = { organizationId: 'org-2', branchId: 'br-evt', departmentId: 'dept-evt' };
+
+export const SEED_ACCOUNTS: SeedAccount[] = [
+  { id: 'usr-1', email: 'superadmin@abielan.in', name: 'Abielan Tech (Super Admin)', role: 'Super Admin', status: 'Active', ...NGO },
+  { id: 'usr-2', email: 'marcus.vance@abielan.in', name: 'Marcus Vance', role: 'Branch Admin', status: 'Active', ...NGO },
+  { id: 'usr-3', email: 'elena.rostova@abielan.in', name: 'Elena Rostova', role: 'Dept Admin', status: 'Active', ...NGO },
+  { id: 'usr-4', email: 'david.kalu@abielan.in', name: 'David Kalu', role: 'Dept Unit Head', status: 'Active', ...NGO },
+  { id: 'usr-5', email: 'amina.mansoor@abielan.in', name: 'Amina Al-Mansoor', role: 'Auditor', status: 'Inactive', ...NGO },
+  { id: 'usr-6', email: 'trainee@abielan.in', name: 'New Volunteer Trainee', role: 'Volunteer', status: 'Active', mustChangePassword: true, ...NGO },
+  // Test users for the NGO workspace
+  { id: 'usr-ngo-admin', email: 'ngo.admin@abielan.in', name: 'NGO Test Admin', role: 'Org Admin', status: 'Active', ...NGO },
+  { id: 'usr-ngo-officer', email: 'ngo.officer@abielan.in', name: 'NGO Test Officer', role: 'Field Officer', status: 'Active', ...NGO },
+  { id: 'usr-ngo-volunteer', email: 'ngo.volunteer@abielan.in', name: 'NGO Test Volunteer', role: 'Volunteer', status: 'Active', ...NGO },
+  // Test users for the event management company
+  { id: 'usr-evt-admin', email: 'events.admin@abielan.in', name: 'Events Test Admin', role: 'Org Admin', status: 'Active', ...EVENTS },
+  { id: 'usr-evt-manager', email: 'events.manager@abielan.in', name: 'Events Test Manager', role: 'Branch Admin', status: 'Active', ...EVENTS },
+  { id: 'usr-evt-staff', email: 'events.staff@abielan.in', name: 'Events Test Staff', role: 'Field Officer', status: 'Active', ...EVENTS },
 ];
 
 async function seedRecords(): Promise<AuthUserRecord[]> {
@@ -79,27 +106,25 @@ async function seedRecords(): Promise<AuthUserRecord[]> {
   for (const acct of SEED_ACCOUNTS) {
     records.push({
       ...acct,
+      // The real Super Admin address lives in .env (SUPER_ADMIN_EMAIL), not in the code.
+      email: acct.id === 'usr-1' ? (superAdminEmail() ?? acct.email) : acct.email,
       passwordHash: await hashPassword(password),
       mustChangePassword: acct.mustChangePassword ?? false,
       tempPasswordExpiresAt: null,
       sessionVersion: 1,
-      organizationId: 'org-1',
-      branchId: 'br-1',
-      departmentId: 'dept-1',
-      unitId: 'unit-1',
       createdAt: now,
       updatedAt: now,
     });
   }
 
-  if (!envPassword && !isSupabaseAdminConfigured()) {
+  if (!envPassword) {
     const note = [
       'Demo accounts created on first run. Every seeded account uses the password below.',
       'Change it after signing in, or set SEED_DEMO_PASSWORD before the first run.',
       '',
       `Password: ${password}`,
       '',
-      ...SEED_ACCOUNTS.map((a) => `${a.email.padEnd(32)} ${a.role}${a.status === 'Inactive' ? ' (deactivated)' : ''}${a.mustChangePassword ? ' (must change password)' : ''}`),
+      ...records.map((a) => `${a.email.padEnd(32)} ${a.role}${a.status === 'Inactive' ? ' (deactivated)' : ''}${a.mustChangePassword ? ' (must change password)' : ''}`),
       '',
     ].join('\n');
     await fs.writeFile(SEED_NOTE_FILE, note, { mode: 0o600 });
@@ -112,30 +137,33 @@ async function seedRecords(): Promise<AuthUserRecord[]> {
 // service-role key is configured accounts live in public.auth_accounts instead of a JSON file.
 const TABLE = 'auth_accounts';
 
+// A real database never gets demo accounts by itself: `npm run seed:live` creates the first one.
 async function readRemote(): Promise<AuthUserRecord[]> {
   const db = getSupabaseAdmin()!;
   const { data, error } = await db.from(TABLE).select('data');
   if (error) throw new Error(`Account store unavailable: ${error.message}`);
-  if (data && data.length > 0) return data.map((r) => r.data as AuthUserRecord);
-
-  if (!process.env.SEED_DEMO_PASSWORD || process.env.SEED_DEMO_PASSWORD.length < 8) {
-    throw new Error('SEED_DEMO_PASSWORD (8+ chars) must be set to seed the empty account store.');
-  }
-  const seeded = await seedRecords();
-  await writeRemote(seeded);
-  return seeded;
+  return (data ?? []).map((r) => r.data as AuthUserRecord);
 }
 
-async function writeRemote(records: AuthUserRecord[]): Promise<void> {
+/**
+ * Writes only what this change touched, so an account that another server instance added or edited
+ * in the meantime is neither deleted nor overwritten.
+ */
+async function writeRemote(records: AuthUserRecord[], before: ReadonlyMap<string, string>): Promise<void> {
   const db = getSupabaseAdmin()!;
-  const { error } = await db
-    .from(TABLE)
-    .upsert(records.map((r) => ({ id: r.id, email: r.email.toLowerCase(), data: r })), { onConflict: 'id' });
-  if (error) throw new Error(`Account store write failed: ${error.message}`);
-  const { data: existing } = await db.from(TABLE).select('id');
-  const keep = new Set(records.map((r) => r.id));
-  const stale = (existing ?? []).map((r) => r.id as string).filter((id) => !keep.has(id));
-  if (stale.length) await db.from(TABLE).delete().in('id', stale);
+  const changed = records.filter((r) => before.get(r.id) !== JSON.stringify(r));
+  if (changed.length) {
+    const { error } = await db
+      .from(TABLE)
+      .upsert(changed.map((r) => ({ id: r.id, email: r.email.toLowerCase(), data: r })), { onConflict: 'id' });
+    if (error) throw new Error(`Account store write failed: ${error.message}`);
+  }
+  const kept = new Set(records.map((r) => r.id));
+  const removed = [...before.keys()].filter((id) => !kept.has(id));
+  if (removed.length) {
+    const { error } = await db.from(TABLE).delete().in('id', removed);
+    if (error) throw new Error(`Account store write failed: ${error.message}`);
+  }
 }
 
 async function readStore(): Promise<AuthUserRecord[]> {
@@ -145,6 +173,9 @@ async function readStore(): Promise<AuthUserRecord[]> {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
+
+  // Demo accounts are a development convenience only.
+  if (process.env.NODE_ENV === 'production') return [];
 
   await fs.mkdir(DATA_DIR, { recursive: true });
   const seeded = await seedRecords();
@@ -158,11 +189,12 @@ async function readStore(): Promise<AuthUserRecord[]> {
   }
 }
 
-async function writeStore(records: AuthUserRecord[]): Promise<void> {
-  if (isSupabaseAdminConfigured()) return writeRemote(records);
+async function writeStore(records: AuthUserRecord[], before: ReadonlyMap<string, string>): Promise<void> {
+  if (isSupabaseAdminConfigured()) return writeRemote(records, before);
+  await fs.mkdir(DATA_DIR, { recursive: true });
   const tmp = `${STORE_FILE}.${process.pid}.${Date.now()}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(records, null, 2), { mode: 0o600 });
-  await fs.rename(tmp, STORE_FILE);
+  await replaceFile(tmp, STORE_FILE);
 }
 
 // Serialise read-modify-write cycles within this process.
@@ -170,13 +202,18 @@ let writeQueue: Promise<unknown> = Promise.resolve();
 function mutate<T>(fn: (records: AuthUserRecord[]) => Promise<T> | T): Promise<T> {
   const run = writeQueue.then(async () => {
     const records = await readStore();
+    const before = new Map(records.map((r) => [r.id, JSON.stringify(r)]));
     const result = await fn(records);
-    await writeStore(records);
+    await writeStore(records, before);
     return result;
   });
   writeQueue = run.catch(() => undefined);
   return run;
 }
+
+/** For maintenance scripts: read-modify-write the whole account list. */
+export const mutateAccounts = mutate;
+export const readAccounts = () => readStore();
 
 export async function findUserById(id: string): Promise<AuthUserRecord | undefined> {
   return (await readStore()).find((u) => u.id === id);

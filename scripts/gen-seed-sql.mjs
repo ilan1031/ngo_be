@@ -10,12 +10,12 @@ const password = process.argv[2] || env.SEED_DEMO_PASSWORD;
 if (!password || password.length < 8) throw new Error('SEED_DEMO_PASSWORD (8+ chars) missing in .env');
 
 const accounts = [
-  ['usr-1', 'superadmin@ngo-demo.org', 'Abielan Tech (Super Admin)', 'Super Admin', 'Active', false],
-  ['usr-2', 'marcus.vance@ngo-global.org', 'Marcus Vance', 'Branch Admin', 'Active', false],
-  ['usr-3', 'elena.rostova@ngo-global.org', 'Elena Rostova', 'Dept Admin', 'Active', false],
-  ['usr-4', 'david.kalu@ngo-global.org', 'David Kalu', 'Dept Unit Head', 'Active', false],
-  ['usr-5', 'amina.mansoor@ngo-global.org', 'Amina Al-Mansoor', 'Auditor', 'Inactive', false],
-  ['usr-6', 'trainee@ngo-global.org', 'New Volunteer Trainee', 'Volunteer', 'Active', true],
+  ['usr-1', 'superadmin@abielan.in', 'Abielan Tech (Super Admin)', 'Super Admin', 'Active', false],
+  ['usr-2', 'marcus.vance@abielan.in', 'Marcus Vance', 'Branch Admin', 'Active', false],
+  ['usr-3', 'elena.rostova@abielan.in', 'Elena Rostova', 'Dept Admin', 'Active', false],
+  ['usr-4', 'david.kalu@abielan.in', 'David Kalu', 'Dept Unit Head', 'Active', false],
+  ['usr-5', 'amina.mansoor@abielan.in', 'Amina Al-Mansoor', 'Auditor', 'Inactive', false],
+  ['usr-6', 'trainee@abielan.in', 'New Volunteer Trainee', 'Volunteer', 'Active', true],
 ];
 const now = new Date().toISOString();
 const rows = accounts.map(([id, email, name, role, status, must]) => {

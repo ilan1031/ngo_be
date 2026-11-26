@@ -28,12 +28,12 @@ export function sessionFrom(res: { headers: Record<string, unknown> }): string |
 
 // Seeded accounts (see src/lib/auth/user-store.ts). All share SEED_PASSWORD in tests.
 export const SEED = {
-  superAdmin: 'superadmin@ngo-demo.org',
-  branchAdmin: 'marcus.vance@ngo-global.org',
-  deptAdmin: 'elena.rostova@ngo-global.org',
-  unitHead: 'david.kalu@ngo-global.org',
-  auditorInactive: 'amina.mansoor@ngo-global.org',
-  volunteerMustChange: 'trainee@ngo-global.org',
+  superAdmin: 'superadmin@abielan.in',
+  branchAdmin: 'marcus.vance@abielan.in',
+  deptAdmin: 'elena.rostova@abielan.in',
+  unitHead: 'david.kalu@abielan.in',
+  auditorInactive: 'amina.mansoor@abielan.in',
+  volunteerMustChange: 'trainee@abielan.in',
 };
 
 let loginCount = 0;
