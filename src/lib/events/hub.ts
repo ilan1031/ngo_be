@@ -9,6 +9,7 @@ import { get, list, mutate, now, type BaseRecord } from '../records.js';
 import { sendMail } from '../mailer.js';
 import { DEFAULT_ORG, orgOf } from '../tenancy.js';
 import { emitWebhook } from '../webhooks.js';
+import { recordOf } from '../workspace.js';
 import { findByCode, issueTickets, listTickets, setTicketStatus, type TicketRecord } from '../tickets/ticket-store.js';
 
 export class HubError extends Error {
@@ -657,9 +658,26 @@ export function saveNaacReport(eventId: string, input: NaacInput, by: string): P
   });
 }
 
+async function calendarEvent(eventId: string) {
+  const record = await recordOf('events', eventId);
+  if (!record) return undefined;
+  const d = record.data;
+  const field = (...values: unknown[]) => values.find((v): v is string => typeof v === 'string' && !!v);
+  return {
+    title: field(d.title) ?? 'Event',
+    date: field(d.date)?.slice(0, 10) ?? '',
+    time: field(d.startTime, d.time),
+    location: field(d.venue, d.location),
+    category: field(d.category),
+    description: field(d.description),
+  };
+}
+
 /** Saved details plus the participation evidence taken from registrations, check-ins and certificates. */
 export async function naacReport(eventId: string) {
-  const setup = await requireSetup(eventId);
+  // An event with no registration setup still gets a report, from its calendar record.
+  const event = (await getSetup(eventId)) ?? (await calendarEvent(eventId));
+  if (!event) throw new HubError('Event not found.', 404);
   const [report, regs, tickets, certs] = await Promise.all([
     get<NaacReport>('naac_reports', eventId),
     listRegistrations(eventId),
@@ -676,7 +694,7 @@ export async function naacReport(eventId: string) {
     })
     .sort((a, b) => a.name.localeCompare(b.name));
   return {
-    event: { title: setup.title, date: setup.date, time: setup.time, location: setup.location, category: setup.category, description: setup.description },
+    event: { title: event.title, date: event.date, time: event.time, location: event.location, category: event.category, description: event.description },
     report: report ?? null,
     participants,
     totals: { registered: participants.length, attended: participants.filter((p) => p.attended).length, certificates: certs.length },

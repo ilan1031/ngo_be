@@ -36,6 +36,7 @@ import {
 import { requireAuth, requirePermission } from '../middleware/auth.js';
 import { jsonBody } from '../middleware/json-body.js';
 import { canAccessOrg, isSuperAdmin, orgOf } from '../lib/tenancy.js';
+import { recordOf } from '../lib/workspace.js';
 
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -89,7 +90,9 @@ eventHubRouter.use((req, res, next) => requirePermission(req.method === 'GET' ? 
 // "not found", and nothing can be added to an event before an organization has claimed it.
 eventHubRouter.use('/:eventId', (req: Request, res: Response, next: NextFunction) => {
   (async () => {
-    const owner = await eventOwner(eventId(req));
+    let owner = await eventOwner(eventId(req));
+    // The NAAC report also works before registration is set up; the calendar event says whose it is.
+    if (!owner && /^\/naac\/?$/i.test(req.path)) owner = (await recordOf('events', eventId(req)))?.organizationId;
     if (owner && !canAccessOrg(req.user!, owner)) throw new HubError('Event not found.', 404);
     const claiming = req.method === 'PUT' && req.path === '/';
     if (!owner && req.method !== 'GET' && !claiming) throw new HubError('Save the event first.', 409);
