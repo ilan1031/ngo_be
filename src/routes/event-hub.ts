@@ -13,11 +13,13 @@ import {
   issueAllCertificates,
   listKind,
   listRegistrations,
+  naacReport,
   pollResults,
   promoteWaitlist,
   register,
   removeKind,
   requireSetup,
+  saveNaacReport,
   saveSetup,
   sendCampaign,
   updateRegistration,
@@ -316,6 +318,37 @@ eventHubRouter.put('/:eventId/quiz', jsonBody(), handle(async (req, res) => {
 }));
 eventHubRouter.post('/:eventId/certificates/issue', handle(async (req, res) => {
   res.json(await issueAllCertificates(eventId(req)));
+}));
+
+// ── NAAC / IQAC report ───────────────────────────────────────────────────
+eventHubRouter.get('/:eventId/naac', handle(async (req, res) => {
+  res.json(await naacReport(eventId(req)));
+}));
+
+eventHubRouter.put('/:eventId/naac', jsonBody(), handle(async (req, res) => {
+  const b = req.body as Record<string, unknown>;
+  const text = (key: string, max: number, label: string) => {
+    const v = b[key];
+    if (v !== undefined && v !== null && (typeof v !== 'string' || v.trim().length > max)) bad(`${label} can be up to ${max} characters.`);
+    return str(v, max, label, false);
+  };
+  const report = await saveNaacReport(
+    eventId(req),
+    {
+      criterion: Math.floor(num(b.criterion ?? 0, 'Criterion', 0, 7)),
+      metric: text('metric', 40, 'Metric'),
+      academicYear: text('academicYear', 20, 'Academic year'),
+      department: text('department', 120, 'Department'),
+      eventType: text('eventType', 80, 'Event type'),
+      coordinator: text('coordinator', 120, 'Coordinator'),
+      resourcePerson: text('resourcePerson', 300, 'Resource person'),
+      objectives: text('objectives', 2000, 'Objectives'),
+      outcomes: text('outcomes', 2000, 'Outcomes'),
+      feedback: text('feedback', 2000, 'Feedback summary'),
+    },
+    req.user!.name
+  );
+  res.json({ report });
 }));
 
 // ── analytics ─────────────────────────────────────────────────────────────

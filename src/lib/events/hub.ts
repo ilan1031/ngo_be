@@ -626,3 +626,59 @@ export async function analytics(eventId: string) {
     email: { total: outbox.length, sent: outbox.filter((m) => m.status === 'sent').length, notSent: outbox.filter((m) => m.status === 'not_sent').length, failed: outbox.filter((m) => m.status === 'failed').length },
   };
 }
+
+// ── NAAC / IQAC event proof report ───────────────────────────────────────
+export interface NaacReport extends BaseRecord {
+  eventId: string;
+  /** NAAC criterion 1-7; 0 = not chosen. */
+  criterion: number;
+  metric?: string;
+  academicYear?: string;
+  department?: string;
+  eventType?: string;
+  coordinator?: string;
+  resourcePerson?: string;
+  objectives?: string;
+  outcomes?: string;
+  feedback?: string;
+  updatedBy: string;
+}
+
+export type NaacInput = Omit<NaacReport, 'id' | 'eventId' | 'createdAt' | 'updatedAt' | 'updatedBy'>;
+
+export function saveNaacReport(eventId: string, input: NaacInput, by: string): Promise<NaacReport> {
+  return mutate<NaacReport, NaacReport>('naac_reports', (all) => {
+    const at = now();
+    const i = all.findIndex((r) => r.id === eventId);
+    const next: NaacReport = { ...input, id: eventId, eventId, createdAt: i >= 0 ? all[i].createdAt : at, updatedAt: at, updatedBy: by };
+    if (i >= 0) all[i] = next;
+    else all.push(next);
+    return next;
+  });
+}
+
+/** Saved details plus the participation evidence taken from registrations, check-ins and certificates. */
+export async function naacReport(eventId: string) {
+  const setup = await requireSetup(eventId);
+  const [report, regs, tickets, certs] = await Promise.all([
+    get<NaacReport>('naac_reports', eventId),
+    listRegistrations(eventId),
+    listTickets(eventId),
+    listKind<Certificate>('certificates', eventId),
+  ]);
+  const checkedAt = new Map(tickets.filter((t) => t.status === 'checked_in').map((t) => [t.id, t.checkedInAt]));
+  const certified = new Set(certs.map((c) => c.registrationId));
+  const participants = regs
+    .filter((r) => r.status === 'confirmed')
+    .map((r) => {
+      const attended = !!r.ticketId && checkedAt.has(r.ticketId);
+      return { name: r.name, category: r.ticketTypeName, attended, checkedInAt: attended ? checkedAt.get(r.ticketId!) : undefined, certificate: certified.has(r.id) };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    event: { title: setup.title, date: setup.date, time: setup.time, location: setup.location, category: setup.category, description: setup.description },
+    report: report ?? null,
+    participants,
+    totals: { registered: participants.length, attended: participants.filter((p) => p.attended).length, certificates: certs.length },
+  };
+}

@@ -233,3 +233,23 @@ describe('webhooks', () => {
     expect((await send('/api/v1/webhooks', { cookie: volunteer })).status).toBe(403);
   });
 });
+
+describe('NAAC event report', () => {
+  const details = { criterion: 3, metric: '3.4.3', department: 'CSE', outcomes: 'Students built a prototype.' };
+
+  it('saves the details and returns the participation evidence', async () => {
+    expect((await hub('/naac', { method: 'put', body: details })).status).toBe(200);
+    const res = await hub('/naac');
+    expect(res.status).toBe(200);
+    expect(res.body.report).toMatchObject(details);
+    expect(res.body.totals.registered).toBe(res.body.participants.length);
+    expect(res.body.totals.attended).toBe(res.body.participants.filter((p: { attended: boolean }) => p.attended).length);
+    expect(JSON.stringify(res.body.participants)).not.toContain('@example.org');
+  });
+
+  it('validates input and stays closed to people without event access', async () => {
+    expect((await hub('/naac', { method: 'put', body: { criterion: 9 } })).status).toBe(400);
+    expect((await hub('/naac', { method: 'put', body: { criterion: 1, metric: 'x'.repeat(41) } })).status).toBe(400);
+    expect((await send(`/api/v1/event-hub/${EV}/naac`, { cookie: volunteer })).status).toBe(403);
+  });
+});
