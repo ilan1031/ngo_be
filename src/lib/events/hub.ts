@@ -673,7 +673,7 @@ async function calendarEvent(eventId: string) {
   };
 }
 
-/** Saved details plus the participation evidence taken from registrations, check-ins and certificates. */
+/** Saved details plus the participation evidence taken from registrations, tickets, check-ins and certificates. */
 export async function naacReport(eventId: string) {
   // An event with no registration setup still gets a report, from its calendar record.
   const event = (await getSetup(eventId)) ?? (await calendarEvent(eventId));
@@ -686,13 +686,19 @@ export async function naacReport(eventId: string) {
   ]);
   const checkedAt = new Map(tickets.filter((t) => t.status === 'checked_in').map((t) => [t.id, t.checkedInAt]));
   const certified = new Set(certs.map((c) => c.registrationId));
-  const participants = regs
+  const registered = regs
     .filter((r) => r.status === 'confirmed')
     .map((r) => {
       const attended = !!r.ticketId && checkedAt.has(r.ticketId);
       return { name: r.name, category: r.ticketTypeName, attended, checkedInAt: attended ? checkedAt.get(r.ticketId!) : undefined, certificate: certified.has(r.id) };
-    })
-    .sort((a, b) => a.name.localeCompare(b.name));
+    });
+  // People ticketed by an online form or by the organizer have no registration; they took part too.
+  // A ticket belonging to any registration, whatever its status, is already accounted for above.
+  const fromRegistration = new Set(regs.map((r) => r.ticketId));
+  const ticketed = tickets
+    .filter((t) => t.status !== 'cancelled' && !fromRegistration.has(t.id))
+    .map((t) => ({ name: t.holderName, category: t.submissionId ? 'Online form' : 'Ticket', attended: t.status === 'checked_in', checkedInAt: checkedAt.get(t.id), certificate: false }));
+  const participants = [...registered, ...ticketed].sort((a, b) => a.name.localeCompare(b.name));
   return {
     event: { title: event.title, date: event.date, time: event.time, location: event.location, category: event.category, description: event.description },
     report: report ?? null,
