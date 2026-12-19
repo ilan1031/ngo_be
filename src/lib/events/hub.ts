@@ -42,6 +42,11 @@ export interface EventSetup extends BaseRecord {
   location?: string;
   description?: string;
   category?: string;
+  mode?: 'Online' | 'Offline' | 'Hybrid';
+  venueAddress?: string;
+  meetingLink?: string;
+  /** Optional compressed cover data URL returned by the public event API. */
+  imageUrl?: string;
   published: boolean;
   /** 0 = no overall limit. */
   capacity: number;

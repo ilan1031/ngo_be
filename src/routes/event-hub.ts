@@ -111,7 +111,7 @@ eventHubRouter.get('/:eventId', handle(async (req, res) => {
   res.json({ setup: (await getSetup(id)) ?? null, mailConfigured: isMailConfigured() });
 }));
 
-eventHubRouter.put('/:eventId', jsonBody(), handle(async (req, res) => {
+eventHubRouter.put('/:eventId', jsonBody(1024 * 1024), handle(async (req, res) => {
   const id = eventId(req);
   const b = req.body as Record<string, unknown>;
   const date = String(b.date ?? '');
@@ -138,6 +138,10 @@ eventHubRouter.put('/:eventId', jsonBody(), handle(async (req, res) => {
       location: str(b.location, 200, 'Location', false),
       description: str(b.description, 4000, 'Description', false),
       category: str(b.category, 60, 'Category', false),
+      mode: ['Online', 'Offline', 'Hybrid'].includes(String(b.mode)) ? String(b.mode) as 'Online' | 'Offline' | 'Hybrid' : undefined,
+      venueAddress: str(b.venueAddress, 500, 'Venue address', false),
+      meetingLink: url(b.meetingLink, 'Meeting link'),
+      imageUrl: str(b.imageUrl, 700_000, 'Cover image', false),
       published: b.published === true,
       capacity: Math.floor(num(b.capacity ?? 0, 'Capacity', 0, 1_000_000)),
       currency: (str(b.currency, 3, 'Currency', false) ?? 'USD').toUpperCase(),
